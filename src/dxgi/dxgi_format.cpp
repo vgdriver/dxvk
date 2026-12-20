@@ -871,10 +871,30 @@ namespace dxvk {
       RemapDepthFormat(DXGI_FORMAT_D24_UNORM_S8_UINT,     VK_FORMAT_D32_SFLOAT_S8_UINT);
     }
 
-    if (!CheckImageFormatSupport(device, VK_FORMAT_A8_UNORM_KHR,
+    bool remapA8 = !CheckImageFormatSupport(device, VK_FORMAT_A8_UNORM_KHR,
           VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
           VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT |
-          VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) {
+          VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT);
+
+#ifndef _WIN32
+    // Native dmabuf sharing uses VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT when
+    // available; if A8_UNORM_KHR has no DRM modifiers (e.g. NVIDIA, since DRM
+    // lacks an A8 fourcc), fall back to R8_UNORM so shared A8 textures succeed.
+    if (!remapA8 && device->features().khrExternalMemoryFd
+     && device->features().extExternalMemoryDmaBuf
+     && device->features().extImageDrmFormatModifier) {
+      VkDrmFormatModifierPropertiesListEXT modList = { VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT };
+      VkFormatProperties2 formatProps = { VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &modList };
+
+      device->adapter()->vki()->vkGetPhysicalDeviceFormatProperties2(
+        device->adapter()->handle(), VK_FORMAT_A8_UNORM_KHR, &formatProps);
+
+      if (modList.drmFormatModifierCount == 0)
+        remapA8 = true;
+    }
+#endif
+
+    if (remapA8) {
       Logger::info("DXGI: VK_FORMAT_A8_UNORM_KHR -> VK_FORMAT_R8_UNORM");
       RemapColorFormat(DXGI_FORMAT_A8_UNORM, VK_FORMAT_R8_UNORM, {
           VK_COMPONENT_SWIZZLE_ZERO, VK_COMPONENT_SWIZZLE_ZERO,
