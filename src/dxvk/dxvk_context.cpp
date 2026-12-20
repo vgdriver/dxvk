@@ -4736,6 +4736,15 @@ namespace dxvk {
         return false;
     }
 
+    if (!(srcImage.info().usage & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) && !srcImage.canRelocate())
+      return false;
+
+    if (!dstImage.canRelocate() &&
+        (!(dstImage.info().usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
+         (dstImage.info().flags & dstUsage.flags) != dstUsage.flags ||
+         !dstImage.isViewCompatible(dstFormat)))
+      return false;
+
     if (!ensureImageCompatibility(&dstImage, dstUsage)
      || !ensureImageCompatibility(&srcImage, srcUsage))
       return false;
