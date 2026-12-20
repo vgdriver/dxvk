@@ -853,20 +853,19 @@ namespace dxvk {
     if (createInfo.usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)
       requiredFormatFeatures |= VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
 
-    for (const auto& props : modifierProperties) {
-      if ((props.drmFormatModifierTilingFeatures & requiredFormatFeatures) != requiredFormatFeatures)
-        continue;
+    auto collectModifiers = [&](bool requireLinear) {
+      for (const auto& props : modifierProperties) {
+        if ((props.drmFormatModifierTilingFeatures & requiredFormatFeatures) != requiredFormatFeatures)
+          continue;
 
-      if (sharingInfo.mode == DxvkSharedHandleMode::Import
-       && props.drmFormatModifier != sharingInfo.dmabufModifier)
-        continue;
+        if (sharingInfo.mode == DxvkSharedHandleMode::Import
+         && props.drmFormatModifier != sharingInfo.dmabufModifier)
+          continue;
 
-      // Linear-forced exports (scanout consumers without modifier
-      // plumbing) accept only DRM_FORMAT_MOD_LINEAR.
-      if (sharingInfo.mode == DxvkSharedHandleMode::Export
-       && sharingInfo.dmabufForceLinear
-       && props.drmFormatModifier != 0u)
-        continue;
+        // Linear-forced exports (scanout consumers without modifier
+        // plumbing) prefer DRM_FORMAT_MOD_LINEAR.
+        if (requireLinear && props.drmFormatModifier != 0u)
+          continue;
 
       // Check whether images of this modifier support the parameters
       VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifierInfo = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT };
@@ -901,7 +900,19 @@ namespace dxvk {
         continue;
 
       m_dmabufModifiers.push_back({ props.drmFormatModifier, props.drmFormatModifierPlaneCount });
-    }
+      }
+    };
+
+    const bool forceLinearExport = sharingInfo.mode == DxvkSharedHandleMode::Export
+      && sharingInfo.dmabufForceLinear;
+
+    collectModifiers(forceLinearExport);
+
+    // Some drivers (e.g. NVIDIA) do not support COLOR_ATTACHMENT on
+    // DRM_FORMAT_MOD_LINEAR; fall back to any supported modifier when
+    // the host consumer can import modifiers.
+    if (m_dmabufModifiers.empty() && forceLinearExport)
+      collectModifiers(false);
 
     if (m_dmabufModifiers.empty()) {
       Logger::err(str::format("Failed to create dmabuf-shared resource: no usable modifier for format ",
